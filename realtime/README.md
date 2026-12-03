@@ -4,6 +4,7 @@ Servidor de WebSockets en **Node.js + TypeScript + Socket.IO**. Vive en la carpe
 
 - Solo acepta conexiones con el **ID token de Firebase** (handshake autenticado).
 - Cada sala es un *room* de Socket.IO: los mensajes y la presencia de una sala **solo llegan a esa sala**.
+- Reenvía la señalización WebRTC (`webrtc:oferta`, `webrtc:respuesta`, `webrtc:candidato`) punto a punto dentro de cada sala usando `io.to(para)` (**TS-03**).
 - Los mensajes del chat se guardan en **Firestore** (`rooms/{salaId}/messages`).
 - La lista de eventos está en [`docs/EVENTOS.md`](docs/EVENTOS.md).
 
@@ -16,6 +17,7 @@ src/
   repositories/              # Única capa que usa Firestore (perfiles, salas y mensajes)
   sockets/eventos.ts         # Eventos de salas, chat y presencia
   sockets/presencia.ts       # Quién está conectado en cada sala (en memoria)
+  sockets/senalizacion.ts    # Señalización WebRTC punto a punto (TS-03)
   app.ts                     # Servidor HTTP (/health) + Socket.IO
   server.ts                  # Punto de entrada
 ```
@@ -36,7 +38,7 @@ Desde la carpeta `realtime/`, copia `.env.example` a `.env` y completa los valor
 cd realtime
 npm install
 npm run lint
-npm test        # 20 pruebas con un servidor y clientes Socket.IO reales
+npm test        # pruebas automáticas con servidor y clientes Socket.IO reales
 npm run build
 npm start       # o: npm run dev
 ```

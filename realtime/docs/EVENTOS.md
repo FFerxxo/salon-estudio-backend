@@ -1,4 +1,4 @@
-# Eventos de tiempo real (Socket.IO) — TS-02
+# Eventos de tiempo real (Socket.IO) — TS-02 y TS-03
 
 Servidor: carpeta `realtime/` del repositorio `salon-estudio-backend` (servicio propio en Render). Todos los nombres de eventos y campos están en español.
 
@@ -53,7 +53,7 @@ Tipos:
 
 ```ts
 interface Participante {
-  socketId: string;   // una conexión por pestaña (se usará para WebRTC en el Sprint 4)
+  socketId: string;   // una conexión por pestaña (usado como destino en señalización WebRTC)
   uid: string;
   username: string;
   avatarUrl: string | null;
@@ -72,7 +72,96 @@ interface Mensaje {
 }
 ```
 
-## 4. Modelo de datos en Firestore
+## 4. Señalización WebRTC (TS-03)
+
+El servidor de tiempo real actúa como canal de señalización punto a punto para que los participantes de una sala intercambien descripciones de sesión (SDP) y candidatos de conectividad (ICE). El audio y el video viajan por WebRTC (P2P o a través de TURN), nunca por Socket.IO.
+
+### Eventos de señalización
+
+| Evento | Dirección | Datos enviados | Destinatario y respuesta (*ack*) |
+|---|---|---|---|
+| `webrtc:oferta` | Cliente → Servidor | `{ salaId, para, sdp }` (`sdp` string no vacío ≤ 20 000 caracteres) | Ack: `{ ok: true }` o `{ ok: false, codigo, error }` |
+| `webrtc:oferta` | Servidor → Cliente destino | `{ salaId, de, sdp }` (`de` = `socketId` de quien envía) | Solo `io.to(para)`, nunca a toda la sala |
+| `webrtc:respuesta` | Cliente → Servidor | `{ salaId, para, sdp }` (`sdp` string no vacío ≤ 20 000 caracteres) | Ack: `{ ok: true }` o `{ ok: false, codigo, error }` |
+| `webrtc:respuesta` | Servidor → Cliente destino | `{ salaId, de, sdp }` (`de` = `socketId` de quien envía) | Solo `io.to(para)`, nunca a toda la sala |
+| `webrtc:candidato` | Cliente → Servidor | `{ salaId, para, candidato }` (objeto con `candidate` string ≤ 1 000 caracteres) | Ack: `{ ok: true }` o `{ ok: false, codigo, error }` |
+| `webrtc:candidato` | Servidor → Cliente destino | `{ salaId, de, candidato }` (`de` = `socketId` de quien envía) | Solo `io.to(para)`, nunca a toda la sala |
+
+Todos los envíos del servidor usan exclusivamente `io.to(para)` (el `socketId` del destinatario dentro de la misma sala). Jamás se hace *broadcast* de ofertas, respuestas o candidatos ICE al resto de la sala.
+
+Códigos de error en el *ack* (`{ ok: false, codigo, error }`):
+
+| Código | Mensaje (`error`) | Cuándo ocurre |
+|---|---|---|
+| `DESTINO_NO_ESTA` | «Esa persona ya no está en la sala.» | `para` no corresponde a un participante conectado en esa misma sala (salió, se desconectó o está en otra sala) |
+| `NO_ESTAS_EN_SALA` | «Primero debes entrar a la sala.» | Quien envía no ha entrado a esa sala |
+| `DATOS_INVALIDOS` | «La solicitud no es válida.» | `para` inválido, falta `sdp`/`candidato`, `sdp` vacío o > 20 000 caracteres, o `candidato.candidate` no es string o > 1 000 caracteres |
+| `ERROR_SERVIDOR` | «No se pudo completar la acción. Intenta de nuevo.» | Error inesperado al procesar o reenviar el evento |
+
+Por privacidad y tamaño de los registros, `registrarError` **nunca** guarda el contenido de `sdp` ni de los candidatos ICE en los logs; solo registra los metadatos seguros (`nivel`, `servicio`, `contexto`, `codigo`, `tipo`, `fecha`).
+
+### Regla de la malla (evitar colisiones de oferta)
+
+Para evitar que dos participantes envíen ofertas al mismo tiempo (*glare*):
+
+1. Quien **acaba de entrar** a la sala usa la lista `participantes` devuelta en el *ack* de `sala:unirse` y envía `webrtc:oferta` a cada participante que ya estaba en la sala (excluyendo su propio `socketId`).
+2. Quienes **ya estaban** en la sala reciben `sala:participante-entro`, esperan la `webrtc:oferta` del recién llegado y responden con `webrtc:respuesta`.
+
+### Limpieza al salir
+
+La señalización reutiliza el evento existente `sala:participante-salio` (`{ salaId, socketId, uid, username }`), que el servidor emite tanto cuando alguien llama `sala:salir` como cuando cierra la pestaña o pierde la conexión (`disconnecting`). Al recibir `sala:participante-salio`, los demás participantes cierran y eliminan el `RTCPeerConnection` asociado a ese `socketId`.
+
+### Servidores ICE (STUN/TURN)
+
+Antes de crear las conexiones `RTCPeerConnection`, el frontend consulta la configuración ICE en la API REST:
+
+- Endpoint: `GET /api/rtc/ice-servers` (requiere `Authorization: Bearer <Firebase ID token>`).
+- Respuesta `200`: `{ iceServers }`, armado con las variables de entorno `STUN_URLS` (lista separada por comas; por defecto `stun:stun.l.google.com:19302`), `TURN_URLS`, `TURN_USERNAME` y `TURN_CREDENTIAL` (si falta cualquiera de estas tres últimas, solo se devuelven servidores STUN).
+
+### Diagrama de secuencia
+
+Flujo completo cuando el participante B entra a una sala donde ya se encuentra A:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant A as Participante A (ya en sala)
+  participant API as API REST (/api/rtc/ice-servers)
+  participant RT as Servidor Tiempo Real (Socket.IO)
+  participant B as Participante B (recién llegado)
+
+  B->>API: GET /api/rtc/ice-servers (Bearer token)
+  API-->>B: 200 { iceServers: STUN + TURN }
+
+  B->>RT: sala:unirse { salaId }
+  RT-->>B: ack { ok: true, participantes: [A, B] }
+  RT-->>A: sala:participante-entro { salaId, participante: B }
+
+  Note over A,B: Regla de la malla: quien entra (B) envía la oferta; A espera y responde
+  B->>RT: webrtc:oferta { salaId, para: A.socketId, sdp }
+  RT-->>B: ack { ok: true }
+  RT->>A: io.to(A) webrtc:oferta { salaId, de: B.socketId, sdp }
+
+  A->>RT: webrtc:respuesta { salaId, para: B.socketId, sdp }
+  RT-->>A: ack { ok: true }
+  RT->>B: io.to(B) webrtc:respuesta { salaId, de: A.socketId, sdp }
+
+  par Intercambio de candidatos ICE
+    B->>RT: webrtc:candidato { salaId, para: A.socketId, candidato }
+    RT->>A: io.to(A) webrtc:candidato { salaId, de: B.socketId, candidato }
+  and
+    A->>RT: webrtc:candidato { salaId, para: B.socketId, candidato }
+    RT->>B: io.to(B) webrtc:candidato { salaId, de: A.socketId, candidato }
+  end
+
+  A<-->B: Media WebRTC (audio / video P2P o vía TURN)
+
+  B->>RT: sala:salir { salaId } (o disconnecting)
+  RT-->>A: sala:participante-salio { salaId, socketId: B.socketId, uid, username }
+  Note over A: Cierra y elimina RTCPeerConnection de B
+```
+
+## 5. Modelo de datos en Firestore
 
 | Ruta | Quién escribe | Campos |
 |---|---|---|
@@ -82,7 +171,7 @@ interface Mensaje {
 
 Al eliminar una sala o una cuenta, la API borra también los mensajes de esas salas. Los mensajes que la persona escribió en salas de otros se conservan como «Cuenta eliminada» (US-05).
 
-## 5. Resumen: quién recibe cada evento del servidor
+## 6. Resumen: quién recibe cada evento del servidor
 
 | Evento | Lo recibe |
 |---|---|
@@ -93,14 +182,18 @@ Al eliminar una sala o una cuenta, la API borra también los mensajes de esas sa
 | `sala:actualizada` | Todos los de la sala |
 | `sala:eliminada` | Todos los de la sala; después el servidor los saca de ella |
 | `presencia:actualizada` | Todos los de la sala |
+| `webrtc:oferta` | Únicamente el participante destino `para` (`io.to(para)`) |
+| `webrtc:respuesta` | Únicamente el participante destino `para` (`io.to(para)`) |
+| `webrtc:candidato` | Únicamente el participante destino `para` (`io.to(para)`) |
 
-Ningún evento sale con `io.emit` a todo el servidor: todos usan `io.to(salaId)`.
+Ningún evento sale con `io.emit` a todo el servidor: los eventos de sala usan `io.to(salaId)` y los de señalización WebRTC usan `io.to(para)`.
 
-## 6. Registro de errores
+## 7. Registro de errores
 
-Los errores del servidor de tiempo real y de la API se escriben en los logs de Render como una línea JSON: `{ nivel, servicio, contexto, codigo, tipo, fecha }`. `contexto` dice dónde pasó (`sala:unirse`, `chat:enviar`, `chat:historial`, `handshake`, `escuchar-salas`). Nunca se registran correos, nombres de usuario, textos de mensajes ni tokens.
+Los errores del servidor de tiempo real y de la API se escriben en los logs de Render como una línea JSON: `{ nivel, servicio, contexto, codigo, tipo, fecha }`. `contexto` dice dónde pasó (`sala:unirse`, `chat:enviar`, `chat:historial`, `handshake`, `escuchar-salas`, `webrtc:oferta`, `webrtc:respuesta`, `webrtc:candidato`). Nunca se registran correos, nombres de usuario, textos de mensajes, tokens, descripciones `sdp` ni candidatos ICE.
 
-## 7. Próximos sprints
+## 8. Historial por sprint
 
-- Sprint 3 (US-07, US-10, US-11): avisos en vivo `sala:actualizada` y `sala:eliminada`, y rechazo de `chat:enviar` / `chat:historial` con `SALA_NO_ENCONTRADA` cuando la sala ya no existe.
-- Sprint 4 (TS-03): se agregan los eventos de señalización WebRTC (`webrtc:oferta`, `webrtc:respuesta`, `webrtc:candidato`) usando el `socketId` de cada participante.
+- **Sprint 2 (TS-02):** handshake autenticado, salas, chat en vivo con historial paginado y presencia de micrófono/cámara.
+- **Sprint 3 (US-07, US-10, US-11):** avisos en vivo `sala:actualizada` y `sala:eliminada`, y rechazo de `chat:enviar` / `chat:historial` con `SALA_NO_ENCONTRADA` cuando la sala ya no existe.
+- **Sprint 4 (TS-03):** señalización WebRTC punto a punto (`webrtc:oferta`, `webrtc:respuesta`, `webrtc:candidato`) con `io.to(para)`, endpoint `GET /api/rtc/ice-servers` (STUN/TURN) y limpieza al salir mediante `sala:participante-salio`.
