@@ -3,27 +3,29 @@ import type { DatosSocket } from '../middleware/socketAuth';
 import { type CambioSala, salaRepository } from '../repositories/salaRepository';
 import { registrarError } from '../log';
 import { Presencia } from './presencia';
+import { registrarSenalizacion } from './senalizacion';
 
 export const LARGO_MAXIMO_MENSAJE = 1000;
 export const MENSAJES_POR_PAGINA = 30;
 const ID_SALA_REGEX = /^[A-Z0-9]{8}$/;
 
-type Ack = (respuesta: Record<string, unknown>) => void;
+export type Ack = (respuesta: Record<string, unknown>) => void;
 
-const ERRORES = {
+export const ERRORES = {
   DATOS_INVALIDOS: 'La solicitud no es válida.',
   SALA_NO_ENCONTRADA: 'No encontramos una sala con ese ID. Revisa que esté bien escrito.',
   NO_ESTAS_EN_SALA: 'Primero debes entrar a la sala.',
+  DESTINO_NO_ESTA: 'Esa persona ya no está en la sala.',
   MENSAJE_VACIO: 'Escribe un mensaje antes de enviarlo.',
   MENSAJE_LARGO: `El mensaje puede tener máximo ${LARGO_MAXIMO_MENSAJE} caracteres.`,
   ERROR_SERVIDOR: 'No se pudo completar la acción. Intenta de nuevo.',
 } as const;
 
-function fallo(ack: Ack | undefined, codigo: keyof typeof ERRORES) {
+export function fallo(ack: Ack | undefined, codigo: keyof typeof ERRORES) {
   ack?.({ ok: false, codigo, error: ERRORES[codigo] });
 }
 
-function leerSalaId(datos: unknown): string | null {
+export function leerSalaId(datos: unknown): string | null {
   const id = (datos as { salaId?: unknown } | undefined)?.salaId;
   if (typeof id !== 'string') return null;
   const normalizado = id.trim().toUpperCase();
@@ -31,7 +33,7 @@ function leerSalaId(datos: unknown): string | null {
 }
 
 /** Si el cliente no manda callback, se usa uno vacío para no fallar. */
-function comoAck(valor: unknown): Ack | undefined {
+export function comoAck(valor: unknown): Ack | undefined {
   return typeof valor === 'function' ? (valor as Ack) : undefined;
 }
 
@@ -238,6 +240,8 @@ export function registrarEventos(io: Server, presencia = new Presencia()): () =>
     socket.on('disconnecting', () => {
       for (const salaId of presencia.salasDe(socket.id)) salirDe(salaId);
     });
+
+    registrarSenalizacion(io, socket, presencia);
   });
 
   let detenido = false;
