@@ -87,9 +87,9 @@ export const swaggerDocument = {
   openapi: '3.0.3',
   info: {
     title: 'Salón de Estudio Colaborativo en Tiempo Real — API',
-    version: '1.2.0',
+    version: '1.3.0',
     description:
-      'Sprint 0 (TS-00), Sprint 1 (TS-01) y Sprint 2 (US-04, US-05, US-06). Las rutas privadas piden el ID token de Firebase ' +
+      'Sprint 0 (TS-00), Sprint 1 (TS-01), Sprint 2 (US-04, US-05, US-06) y Sprint 4 (TS-03). Las rutas privadas piden el ID token de Firebase ' +
       'en el encabezado `Authorization: Bearer <token>`. Para probarlas aquí, pulsa **Authorize** y pega el token.',
   },
   components: {
@@ -504,6 +504,56 @@ export const swaggerDocument = {
             },
           },
           '503': respuesta503,
+        },
+      },
+    },
+    '/api/rtc/ice-servers': {
+      get: {
+        summary: 'Obtiene los servidores ICE (STUN/TURN) para WebRTC (TS-03)',
+        description:
+          'Devuelve la configuración de servidores STUN y, si está configurado en el servidor, TURN con sus credenciales.',
+        tags: ['WebRTC (TS-03)'],
+        security: [{ bearerAuth: [] }],
+        responses: {
+          '200': {
+            description: 'Lista de servidores ICE listos para RTCPeerConnection',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['iceServers'],
+                  properties: {
+                    iceServers: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['urls'],
+                        properties: {
+                          urls: {
+                            type: 'array',
+                            items: { type: 'string' },
+                          },
+                          username: { type: 'string' },
+                          credential: { type: 'string' },
+                        },
+                      },
+                    },
+                  },
+                },
+                example: {
+                  iceServers: [
+                    { urls: ['stun:stun.l.google.com:19302'] },
+                    {
+                      urls: ['turn:turn.ejemplo.com:3478'],
+                      username: 'usuario-ejemplo',
+                      credential: 'clave-ejemplo',
+                    },
+                  ],
+                },
+              },
+            },
+          },
+          '401': respuesta401,
         },
       },
     },
