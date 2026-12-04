@@ -74,7 +74,7 @@ interface Mensaje {
 
 ## 4. Señalización WebRTC (TS-03)
 
-El servidor de tiempo real actúa como canal de señalización punto a punto para que los participantes de una sala intercambien descripciones de sesión (SDP) y candidatos de conectividad (ICE). El audio y el video viajan por WebRTC (P2P o a través de TURN), nunca por Socket.IO.
+El servidor de tiempo real actúa como canal de señalización punto a punto para que los participantes de una sala intercambien descripciones de sesión (SDP) y candidatos de conectividad (ICE). El audio y el video viajan por WebRTC (P2P o a través de TURN), nunca por Socket.IO. Para la implementación paso a paso en el frontend, ver [`GUIA-FRONT-VIDEO.md`](./GUIA-FRONT-VIDEO.md).
 
 ### Eventos de señalización
 
