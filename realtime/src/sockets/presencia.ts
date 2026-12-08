@@ -5,7 +5,11 @@ export interface Participante {
   avatarUrl: string | null;
   microfono: boolean;
   camara: boolean;
+  /** true mientras comparte su pantalla (US-14). */
+  pantalla: boolean;
 }
+
+export type EstadoMedios = Pick<Participante, 'microfono' | 'camara' | 'pantalla'>;
 
 /**
  * Quién está conectado en cada sala, en memoria (se reconstruye sola cuando
@@ -31,7 +35,7 @@ export class Presencia {
   actualizar(
     salaId: string,
     socketId: string,
-    estado: Pick<Participante, 'microfono' | 'camara'>
+    estado: EstadoMedios
   ): Participante | undefined {
     const participante = this.salas.get(salaId)?.get(socketId);
     if (participante) Object.assign(participante, estado);

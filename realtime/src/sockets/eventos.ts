@@ -146,6 +146,7 @@ export function registrarEventos(io: Server, presencia = new Presencia()): () =>
             avatarUrl: usuario.avatarUrl,
             microfono: false,
             camara: false,
+            pantalla: false,
           };
           presencia.agregar(salaId, participante);
           socket.to(salaId).emit('sala:participante-entro', { salaId, participante });
@@ -221,19 +222,38 @@ export function registrarEventos(io: Server, presencia = new Presencia()): () =>
       const salaId = leerSalaId(datos);
       if (!salaId || !socket.rooms.has(salaId)) return fallo(ack, 'NO_ESTAS_EN_SALA');
 
-      const { microfono, camara } = datos as { microfono?: unknown; camara?: unknown };
-      if (typeof microfono !== 'boolean' || typeof camara !== 'boolean') {
+      const { microfono, camara, pantalla } = datos as {
+        microfono?: unknown;
+        camara?: unknown;
+        pantalla?: unknown;
+      };
+      if (
+        typeof microfono !== 'boolean' ||
+        typeof camara !== 'boolean' ||
+        (pantalla !== undefined && typeof pantalla !== 'boolean')
+      ) {
         return fallo(ack, 'DATOS_INVALIDOS');
       }
 
-      presencia.actualizar(salaId, socket.id, { microfono, camara });
-      io.to(salaId).emit('presencia:actualizada', {
-        salaId,
-        socketId: socket.id,
-        uid: usuario.uid,
-        microfono,
-        camara,
-      });
+      // Si el cliente no manda «pantalla» (versiones anteriores), se conserva la que tenía.
+      const anterior = presencia.listar(salaId).find((p) => p.socketId === socket.id);
+      const estado = { microfono, camara, pantalla: pantalla ?? anterior?.pantalla ?? false };
+      const sinCambios =
+        anterior !== undefined &&
+        anterior.microfono === estado.microfono &&
+        anterior.camara === estado.camara &&
+        anterior.pantalla === estado.pantalla;
+
+      // Al prender y apagar muchas veces seguidas, un estado repetido no se reenvía a la sala.
+      if (!sinCambios) {
+        presencia.actualizar(salaId, socket.id, estado);
+        io.to(salaId).emit('presencia:actualizada', {
+          salaId,
+          socketId: socket.id,
+          uid: usuario.uid,
+          ...estado,
+        });
+      }
       ack?.({ ok: true });
     });
 
