@@ -182,6 +182,102 @@ describe('TS-02 · Entrar a una sala y presencia', () => {
   });
 });
 
+describe('US-13 · US-14 · Estados de micrófono, cámara y pantalla', () => {
+  it('quien entra tarde recibe el estado actual de todos', async () => {
+    const ana = await entrar('token-ana', 'SALAAAA2');
+    await emitir(ana, 'presencia:estado', { salaId: 'SALAAAA2', microfono: false, camara: true, pantalla: true });
+
+    const luis = cliente('token-luis');
+    await conectado(luis);
+    const r = await emitir(luis, 'sala:unirse', { salaId: 'SALAAAA2' });
+
+    expect(r.participantes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ uid: 'uid-ana', microfono: false, camara: true, pantalla: true }),
+        expect.objectContaining({ uid: 'uid-luis', microfono: false, camara: false, pantalla: false }),
+      ])
+    );
+  });
+
+  it('avisa a todos cuando alguien empieza y deja de compartir pantalla', async () => {
+    const ana = await entrar('token-ana', 'SALAAAA2');
+    const luis = await entrar('token-luis', 'SALAAAA2');
+    const estados = recolectar(ana, 'presencia:actualizada');
+
+    await emitir(luis, 'presencia:estado', { salaId: 'SALAAAA2', microfono: true, camara: true, pantalla: true });
+    await emitir(luis, 'presencia:estado', { salaId: 'SALAAAA2', microfono: true, camara: true, pantalla: false });
+    await pausa();
+
+    expect(estados).toEqual([
+      expect.objectContaining({ uid: 'uid-luis', pantalla: true }),
+      expect.objectContaining({ uid: 'uid-luis', pantalla: false }),
+    ]);
+  });
+
+  it('si el cliente no manda «pantalla», conserva la que tenía', async () => {
+    const ana = await entrar('token-ana', 'SALAAAA2');
+    const luis = await entrar('token-luis', 'SALAAAA2');
+    await emitir(luis, 'presencia:estado', { salaId: 'SALAAAA2', microfono: true, camara: true, pantalla: true });
+    const estados = recolectar(ana, 'presencia:actualizada');
+
+    await emitir(luis, 'presencia:estado', { salaId: 'SALAAAA2', microfono: false, camara: true });
+    await pausa();
+
+    expect(estados).toEqual([expect.objectContaining({ microfono: false, camara: true, pantalla: true })]);
+  });
+
+  it('un estado repetido no se reenvía a la sala', async () => {
+    const ana = await entrar('token-ana', 'SALAAAA2');
+    const luis = await entrar('token-luis', 'SALAAAA2');
+    const estados = recolectar(ana, 'presencia:actualizada');
+
+    const datos = { salaId: 'SALAAAA2', microfono: true, camara: false, pantalla: false };
+    const r1 = await emitir(luis, 'presencia:estado', datos);
+    const r2 = await emitir(luis, 'presencia:estado', datos);
+    await pausa();
+
+    expect(r1.ok && r2.ok).toBe(true);
+    expect(estados).toHaveLength(1);
+  });
+
+  it('prender y apagar muchas veces deja el último estado y no desconecta a nadie', async () => {
+    const ana = await entrar('token-ana', 'SALAAAA2');
+    const luis = await entrar('token-luis', 'SALAAAA2');
+
+    for (let i = 0; i < 30; i++) {
+      const prendido = i % 2 === 0;
+      await emitir(luis, 'presencia:estado', {
+        salaId: 'SALAAAA2',
+        microfono: prendido,
+        camara: !prendido,
+        pantalla: prendido,
+      });
+    }
+
+    const sofi = cliente('token-sofi');
+    await conectado(sofi);
+    const r = await emitir(sofi, 'sala:unirse', { salaId: 'SALAAAA2' });
+
+    expect(ana.connected && luis.connected).toBe(true);
+    expect(r.participantes).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ uid: 'uid-luis', microfono: false, camara: true, pantalla: false }),
+      ])
+    );
+  });
+
+  it('rechaza «pantalla» con un valor que no es verdadero o falso', async () => {
+    const ana = await entrar('token-ana', 'SALAAAA2');
+    const r = await emitir(ana, 'presencia:estado', {
+      salaId: 'SALAAAA2',
+      microfono: true,
+      camara: true,
+      pantalla: 'si',
+    });
+    expect(r.codigo).toBe('DATOS_INVALIDOS');
+  });
+});
+
 describe('TS-02 · Aislamiento de eventos por sala', () => {
   it('un mensaje solo llega a quienes están en esa sala', async () => {
     const ana = await entrar('token-ana', 'SALAAAA2');
